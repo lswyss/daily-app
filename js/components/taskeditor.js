@@ -43,9 +43,10 @@ export function quickDates(due, today) {
  * @param {(id: string, changes: {edit?: object, due?: string|null, completedOn?: string|null}) => void} args.onSave
  * @param {(id: string) => void} args.onDelete
  * @param {() => void} args.onCancel
+ * @param {(id: string) => void} [args.onSkip] Offered only for an open repeating task.
  * @returns {HTMLElement}
  */
-export function taskEditor({ task, onSave, onDelete, onCancel, today = todayIso() }) {
+export function taskEditor({ task, onSave, onDelete, onCancel, onSkip, today = todayIso() }) {
   const row = document.createElement('li');
   row.className = 'task is-editing';
   row.dataset.id = task.id;
@@ -187,7 +188,22 @@ export function taskEditor({ task, onSave, onDelete, onCancel, today = todayIso(
     onDelete(task.id);
   });
 
-  actions.append(save, cancel, remove);
+  actions.append(save, cancel);
+
+  // Skipping is how a repeating task gets past a week that is not happening.
+  // Without it the only options were a false "done", or Delete — which ends the
+  // whole series, because the next occurrence only appears on completion.
+  if (onSkip && task.repeat && !task.done) {
+    const skip = document.createElement('button');
+    skip.type = 'button';
+    skip.className = 'quiet';
+    skip.textContent = 'Skip this one';
+    skip.title = 'Skip this occurrence. Nothing is marked done; the series continues.';
+    skip.addEventListener('click', () => onSkip(task.id));
+    actions.append(skip);
+  }
+
+  actions.append(remove);
 
   const status = document.createElement('p');
   status.className = 'status';

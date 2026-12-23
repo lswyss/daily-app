@@ -12,7 +12,7 @@
  */
 
 import { localDateOf } from './parse.js';
-import { isRepeat, nextOccurrence } from './repeat.js';
+import { isRepeat, nextOccurrence, slotOf } from './repeat.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -31,7 +31,7 @@ export const TYPES = /** @type {const} */ ([
 /** @type {readonly ['app','shortcut','claude-code']} */
 export const SOURCES = /** @type {const} */ (['app', 'shortcut', 'claude-code']);
 
-/** @type {readonly ['add','complete','uncomplete','edit','reschedule','delete']} */
+/** @type {readonly ['add','complete','uncomplete','edit','reschedule','delete','skip']} */
 export const OPS = /** @type {const} */ ([
   'add',
   'complete',
@@ -39,6 +39,7 @@ export const OPS = /** @type {const} */ ([
   'edit',
   'reschedule',
   'delete',
+  'skip',
 ]);
 
 /** Fields a mutation may never change. `id` identifies the row; the rest are history. */
@@ -88,7 +89,7 @@ const IMMUTABLE_TASK_FIELDS = ['id', 'createdAt', 'source'];
 
 /**
  * @typedef {object} Mutation
- * @property {'add'|'complete'|'uncomplete'|'edit'|'reschedule'|'delete'} op
+ * @property {'add'|'complete'|'uncomplete'|'edit'|'reschedule'|'delete'|'skip'} op
  * @property {string} id       Task id the op targets. For `add`, matches payload.id.
  * @property {any} [payload]
  * @property {string} ts       ISO timestamp of when the user acted.
@@ -201,7 +202,12 @@ export function normaliseTask(input) {
   };
   // Only written when set, so tasks that never repeat keep their old shape and
   // an older cached build of the app reads this file unchanged.
-  if (repeat) task.repeat = { every: repeat.every, unit: repeat.unit };
+  if (repeat) {
+    task.repeat = { every: repeat.every, unit: repeat.unit };
+    // The slot pins this occurrence to its place in the series. Dropping it here
+    // would quietly bring back the drift it exists to prevent.
+    if (repeat.slot) task.repeat.slot = repeat.slot;
+  }
   return task;
 }
 
@@ -234,6 +240,12 @@ export function assertMutation(m) {
         { field: 'id', value: m.id },
       );
     }
+  }
+  if (m.op === 'skip' && m.payload?.on != null && !isIsoDate(m.payload.on)) {
+    throw new ValidationError('skip payload.on must be an ISO date', {
+      field: 'payload.on',
+      value: m.payload.on,
+    });
   }
   if (m.op === 'complete' && m.payload?.completedAt != null) {
     // A backdated completion: "I did this on Tuesday and forgot to tick it".
@@ -411,13 +423,40 @@ export function applyMutation(state, m) {
     case 'edit':
       // Immutable fields are rejected in assertMutation, but re-pin them here so
       // a future caller cannot route around validation.
-      return replace((t) => ({
-        ...t,
-        ...m.payload,
-        id: t.id,
-        createdAt: t.createdAt,
-        source: t.source,
-      }));
+      return replace((t) => {
+        const next = {
+          ...t,
+          ...m.payload,
+          id: t.id,
+          createdAt: t.createdAt,
+          source: t.source,
+        };
+        // A repeat rule set without a slot keeps the series where it already is:
+        // changing "weekly" to "every 2 weeks" must not re-anchor it to whatever
+        // day this occurrence happens to have been moved to.
+        if (next.repeat && !next.repeat.slot) {
+          const anchor = slotOf(t);
+          if (anchor) next.repeat = { ...next.repeat, slot: anchor };
+        }
+        return next;
+      });
+    case 'skip': {
+      // Skip one occurrence of a repeating task: this one goes, the next one in
+      // the series comes in, and nothing is recorded as done. Marking it done
+      // instead would put work in the calendar that never happened, and deleting
+      // it would end the series, since the next occurrence only appears on
+      // completion. The commit message ("skip: …") is the record that it was
+      // skipped.
+      const before = state.tasks[index];
+      if (before.done || !isRepeat(before.repeat)) return { state, skipped: 'not-repeating' };
+      // The day of the skip travels in the payload so a replay on another device
+      // — or in another timezone — lands on the same next occurrence.
+      const on = m.payload?.on ?? localDateOf(m.ts) ?? before.due;
+      const next = nextOccurrence(before, on, m.ts);
+      const tasks = state.tasks.filter((t) => t.id !== m.id);
+      if (next && !tasks.some((t) => t.id === next.id)) tasks.push(normaliseTask(next));
+      return { state: { ...state, tasks }, skipped: null };
+    }
     case 'delete':
       return {
         state: { ...state, tasks: state.tasks.filter((t) => t.id !== m.id) },
@@ -597,7 +636,9 @@ export function describeMutations(mutations, state) {
   if (mutations.length === 0) return 'no-op';
 
   const titleFor = (m) => {
-    if (m.op === 'add' && m.payload?.title) return m.payload.title;
+    // Any op may carry the title, which matters for ops whose task is gone from
+    // the resulting state (skip, delete) — otherwise the commit names an id.
+    if (m.payload?.title) return m.payload.title;
     const task = state.tasks.find((t) => t.id === m.id);
     return task?.title ?? m.id;
   };

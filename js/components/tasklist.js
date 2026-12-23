@@ -34,6 +34,7 @@ export function rowOrEditor(task, ctx) {
       onSave: ctx.onSaveEdit,
       onDelete: ctx.onDelete,
       onCancel: ctx.onCancelEdit,
+      onSkip: ctx.onSkip,
       today: ctx.today,
     });
   }

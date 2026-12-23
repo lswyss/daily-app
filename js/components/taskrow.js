@@ -6,7 +6,7 @@
  */
 
 import { daysBetween, localDateOf } from '../parse.js';
-import { repeatLabel } from '../repeat.js';
+import { repeatLabel, slotOf } from '../repeat.js';
 import { dotClass } from '../color.js';
 
 /**
@@ -161,7 +161,7 @@ export function taskRow({ task, today, onToggle, onOpen, projects = [] }) {
   due.className = 'task-due';
   due.textContent = statusLabel(task, today);
   meta.append(document.createTextNode(metaPrefix(task)), due);
-  if (task.repeat) meta.append(document.createTextNode(` · ↻ ${repeatLabel(task.repeat)}`));
+  if (task.repeat) meta.append(document.createTextNode(` · ↻ ${repeatLabel(task.repeat, slotOf(task))}`));
 
   open.append(title, meta);
   if (onOpen) open.addEventListener('click', () => onOpen(task.id));

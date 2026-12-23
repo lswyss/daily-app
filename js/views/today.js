@@ -177,6 +177,7 @@ export function renderToday({
   onSaveEdit = () => {},
   onDelete = () => {},
   onCancelEdit = () => {},
+  onSkip = undefined,
   onCalendar = () => {},
   onIdeas = () => {},
   ideaCount = 0,
@@ -196,6 +197,9 @@ export function renderToday({
     onSaveEdit,
     onDelete,
     onCancelEdit,
+    // Listed explicitly because this context is built field by field: a missing
+    // entry here silently hides Skip on the main screen.
+    onSkip,
     projects: state.projects ?? [],
   };
   const view = document.createElement('div');

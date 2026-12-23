@@ -531,7 +531,12 @@ export function toTask(parsed, decisions) {
     source: decisions.source ?? 'app',
     notes: '',
   };
-  if (parsed.repeat) task.repeat = parsed.repeat;
+  // Anchor the series to its first date at birth. Without a slot it would fall
+  // back to `due`, and moving this first occurrence before ever completing it
+  // would re-anchor the whole series.
+  if (parsed.repeat) {
+    task.repeat = parsed.due ? { ...parsed.repeat, slot: parsed.due } : { ...parsed.repeat };
+  }
   return task;
 }
 

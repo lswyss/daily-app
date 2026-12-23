@@ -69,6 +69,7 @@ const state = {
     t('Lab meeting slides', '2026-08-05', { type: 'meeting' }),
     t('Scan second root batch', '2026-08-06', { project: 'Root Atlas' }),
     t('Water the weekend trays', '2026-08-08', { repeat: { every: 1, unit: 'week' } }),
+    t('Lab meeting', TODAY, { type: 'meeting', repeat: { every: 1, unit: 'week', slot: TODAY } }),
     t('Call home', '2026-08-08', { scope: 'personal' }),
     t('Harvest GB005', '2026-08-12', { project: 'Globot', experiment: 'GB005' }),
     t('Conference abstract deadline', '2026-08-28', { project: 'Root Atlas' }),
@@ -101,6 +102,7 @@ function listCtx() {
     onSaveEdit: (id, c) => { console.log('save', id, c); ui.editingId = null; draw(); },
     onDelete: (id) => { console.log('delete', id); ui.editingId = null; draw(); },
     onCancelEdit: () => { ui.editingId = null; draw(); },
+    onSkip: (id) => { console.log('skip', id); ui.editingId = null; draw(); },
   };
 }
 

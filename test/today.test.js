@@ -42,7 +42,7 @@ test('overdue is sorted oldest first', () => {
 
 test('completed tasks leave the active groups', () => {
   const tasks = [
-    seedTask({ id: 'a', due: TODAY, done: true, completedAt: '2026-07-31T09:00:00Z' }),
+    seedTask({ id: 'a', due: TODAY, done: true, completedAt: localAt(2026, 7, 31, 9) }),
     seedTask({ id: 'b', due: TODAY }),
   ];
   const groups = groupForToday(tasks, TODAY);

@@ -85,7 +85,7 @@ function capturePreview({ parsed, onAdd, onCancel }) {
   });
 
   chips.append(scopeButton, chip(parsed.dueAssumed ? `${parsed.due} (assumed)` : parsed.due, parsed.dueAssumed ? 'soft' : ''));
-  if (parsed.repeat) chips.append(chip(`↻ ${repeatLabel(parsed.repeat)}`));
+  if (parsed.repeat) chips.append(chip(`↻ ${repeatLabel(parsed.repeat, parsed.due)}`));
   if (parsed.type !== 'task') chips.append(chip(parsed.type));
 
   panel.append(title, chips);

@@ -29,6 +29,7 @@ import { addDays, daysBetween, newTaskId, parseCapture, timestampOn, toTask, tod
 import { needsConfirmation } from './views/today.js';
 import { normaliseAnchor, startOfWeek } from './calendar.js';
 import { shortDate } from './components/taskrow.js';
+import { nextOccurrence, onLattice, repeatLabel, slotOf } from './repeat.js';
 import { syncBadge } from './components/syncbadge.js';
 import { renderSetup } from './views/setup.js';
 import { renderToday } from './views/today.js';
@@ -403,6 +404,7 @@ function render() {
     },
     onSaveEdit: handleSaveEdit,
     onDelete: handleDelete,
+    onSkip: handleSkip,
     onCancelEdit: () => {
       app.editingId = null;
       render();
@@ -585,6 +587,13 @@ function handleSaveEdit(id, changes) {
   app.editingId = null;
   const before = app.local.tasks.find((t) => t.id === id);
 
+  // Turning repeat on (or changing the rule) in the same save as a new date: the
+  // new date is what the user means the series to be on, so anchor it there.
+  // Otherwise the reducer keeps the series where it already is.
+  if (changes.edit?.repeat && changes.due) {
+    changes.edit.repeat = { ...changes.edit.repeat, slot: changes.due };
+  }
+
   if (changes.edit) commit(mutation('edit', id, changes.edit));
   if ('due' in changes) commit(mutation('reschedule', id, { due: changes.due }));
   // Last, so a repeating task spawns its next occurrence from the new date/rule.
@@ -598,7 +607,12 @@ function handleSaveEdit(id, changes) {
     return;
   }
 
-  if ('due' in changes && before) offerTimelineShift(before, changes.due);
+  // Only when the rule itself was left alone: if this save switched repeat off,
+  // there is no series left to offer moving.
+  const ruleUntouched = !(changes.edit && 'repeat' in changes.edit);
+  if ('due' in changes && before && before.repeat && ruleUntouched && changes.due) {
+    offerSeriesMove(before, changes.due);
+  } else if ('due' in changes && before) offerTimelineShift(before, changes.due);
   else if ('completedOn' in changes && changes.completedOn && before) {
     toast(`Filed as done on ${shortDate(changes.completedOn)}`);
   }
@@ -659,6 +673,66 @@ function offerTimelineShift(before, newDue) {
     },
     undoMove,
   ]);
+}
+
+/**
+ * After one occurrence of a repeating task moves, say so — and offer to move the
+ * whole series, since that is the one thing a plain reschedule no longer does.
+ *
+ * Moving an occurrence changes only that occurrence. The series stays on its own
+ * day, which is what stops a one-off "Thursday this week" from becoming
+ * "Thursdays forever". Re-anchoring the series is the explicit option here.
+ */
+function offerSeriesMove(before, newDue) {
+  const undoMove = {
+    label: 'Undo',
+    onAction: () => commit(mutation('reschedule', before.id, { due: before.due ?? null })),
+  };
+  // Moved to another of the series' own days (say, a week later): nothing to offer.
+  if (onLattice(before, newDue)) {
+    toast(`Moved to ${shortDate(newDue)}`, undoMove);
+    return;
+  }
+
+  const previousSlot = slotOf(before);
+  const newRule = repeatLabel({ ...before.repeat, slot: newDue });
+  toast(`Moved this one to ${shortDate(newDue)}. The rest stay ${repeatLabel(before.repeat, previousSlot)}.`, [
+    {
+      label: `Make it ${newRule}`,
+      onAction: () => {
+        commit(mutation('edit', before.id, { repeat: { ...before.repeat, slot: newDue } }));
+        toast(`Now ${newRule}`, {
+          label: 'Undo',
+          onAction: () =>
+            commit(mutation('edit', before.id, { repeat: { ...before.repeat, slot: previousSlot } })),
+        });
+      },
+    },
+    undoMove,
+  ]);
+}
+
+/**
+ * Skip one occurrence of a repeating task. Nothing is marked done; the next one
+ * in the series takes its place.
+ */
+function handleSkip(id) {
+  const before = app.local.tasks.find((t) => t.id === id);
+  if (!before) return;
+  app.editingId = null;
+
+  const on = todayIso();
+  const next = nextOccurrence(before, on, new Date().toISOString());
+  commit(mutation('skip', id, { on, title: before.title }));
+
+  toast(next ? `Skipped. Next ${before.title} is ${shortDate(next.due)}` : 'Skipped', {
+    label: 'Undo',
+    onAction: () => {
+      // Exact inverse: take the new occurrence back out, put this one back.
+      if (next) commit(mutation('delete', next.id, { title: before.title }));
+      commit(mutation('add', before.id, before));
+    },
+  });
 }
 
 /** Everything overdue onto today, in one go, with one undo. */

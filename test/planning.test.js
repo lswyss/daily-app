@@ -62,7 +62,8 @@ test('completing a repeating task creates the next occurrence, once', () => {
   const next = state.tasks.find((t) => t.id === 't1~2026-10-12');
   assert.ok(next, 'next occurrence exists');
   assert.equal(next.done, false);
-  assert.deepEqual(next.repeat, { every: 2, unit: 'week' });
+  // The new occurrence is pinned to its own slot in the series.
+  assert.deepEqual(next.repeat, { every: 2, unit: 'week', slot: '2026-10-12' });
   assert.equal(state.tasks.length, 2);
 
   // A replay of the same completion must not add a third.
@@ -107,7 +108,8 @@ test('a completion date that is not a timestamp is refused', () => {
 test('repeat can be set and cleared by edit, and bad rules are refused', () => {
   const task = seedTask({ id: 't1', due: MON });
   let { state } = applyMutation(withTasks(task), mutation('edit', 't1', { repeat: { every: 1, unit: 'week' } }));
-  assert.deepEqual(state.tasks[0].repeat, { every: 1, unit: 'week' });
+  // Setting a rule anchors the series to the task's date.
+  assert.deepEqual(state.tasks[0].repeat, { every: 1, unit: 'week', slot: MON });
   ({ state } = applyMutation(state, mutation('edit', 't1', { repeat: null })));
   assert.equal(state.tasks[0].repeat, null);
   assert.throws(() => mutation('edit', 't1', { repeat: { every: 1, unit: 'fortnight' } }), ValidationError);
