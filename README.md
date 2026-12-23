@@ -94,7 +94,7 @@ dependencies, so they stay testable under `node --test` with a mocked fetch.
 | `js/components/tasklist.js` | Shared row/editor list, so Today and the calendar cannot drift apart. |
 | `js/components/capture.js` | The capture box and its confirm preview. Shared by Today, the week planner and the calendar; a box tied to a day files undated captures on that day. |
 | `js/components/weekplanner.js` | The week strip and day-by-day list on Today. `weekAgenda` is pure and tested. |
-| `js/repeat.js` | Repeating tasks: next due date, stable occurrence ids. Pure, tested. |
+| `js/repeat.js` | Repeating tasks: slot-anchored next occurrence, skip, labels, stable occurrence ids. Pure, tested. |
 | `js/calendar.js` | Calendar arithmetic: week/month/year grids, navigation, bucketing. Pure, tested. |
 | `js/color.js` | Dot colour rules and the legend. Pure, tested. |
 | `js/views/calendar.js` | The calendar view at three zoom levels. DOM only. |
@@ -145,6 +145,9 @@ These are the properties worth breaking a build over. Each has a named test.
   and must be tapped. `E012` against a known `E0013_PegTreatment` prompts — edit distance
   alone misses that pair, so the leading letter-and-number code is compared separately.
 - Relative dates resolve to absolute ISO at entry. The store never holds "tomorrow".
+- A repeating series steps from `repeat.slot`, never from `due`: moving one occurrence cannot
+  move the series. `skip` replaces an occurrence with the next and marks nothing done, and its
+  date travels in the payload so a replay lands on the same next occurrence in any timezone.
 - Any question of the form "which day did this happen on" goes through `localDateOf`, never a
   string slice of `completedAt`. Tests build `completedAt` from local wall-clock time with the
   `localAt` helper and pass in timezones both east and west of UTC.
@@ -222,13 +225,25 @@ task) and each day's tasks underneath. `‹ ›` move a week at a time.
 
 Say it in the capture box — `water plants every week`, `check plates every 2 weeks`,
 `journal club biweekly`, `lab meeting every monday`, `repot every other friday`, `daily` —
-or set **Repeat** in the editor. Rows show `↻ weekly`.
+or set **Repeat** in the editor. Rows show the rule *and its day*: `↻ weekly on Tue`.
 
 - Only the **next** occurrence exists. Ticking it off creates the one after.
-- The next one keeps the rhythm of the due date: a Monday task finished on Wednesday comes
-  back next Monday. Weeks missed entirely are skipped, not stacked up as overdue.
-- Undoing the completion removes the occurrence it created (unless that one is done too).
-- To stop, set Repeat to *Does not repeat*. Deleting deletes only that occurrence.
+- **A series keeps its own day.** Every occurrence carries `repeat.slot`, the date it stands
+  for in the series, and the next one is stepped from the slot — never from `due`. So moving
+  this week's Tuesday meeting to Thursday moves *only this week's*; next week is Tuesday again.
+- **To move the whole series**, move one occurrence and tap **Make it weekly on Thu** in the
+  toast that follows. That is the only thing that re-anchors a series.
+- **To skip a week**, open the task and tap **Skip this one**. The next occurrence takes its
+  place and nothing is marked done, so the calendar never shows work that did not happen. The
+  commit (`skip: Lab meeting`) is the record that it was skipped. Undo is in the toast.
+- A Monday task finished on Wednesday comes back next Monday. Weeks missed entirely are jumped,
+  not stacked up as overdue.
+- Undoing a completion removes the occurrence it created (unless that one is done too).
+- To stop, set Repeat to *Does not repeat*. **Delete is not "skip"**: it removes the live
+  occurrence, and since the next one is only created on completion, that ends the series.
+- Changing the rule (weekly → every 2 weeks) keeps the series on the day it already had.
+- Older data has no slot and falls back to `due` — the previous behaviour — until its next
+  occurrence, which is created with a slot.
 - Units are days and weeks. Monthly is not supported yet.
 
 ## Ideas
@@ -669,3 +684,18 @@ Shortcuts app — see above — because it lives on the phone, not in this repo.
   safe. No schema version bump: `repeat` is optional and additive.
 - **2026-09-28** — Visual warmth, on request ("too muted"). Cream paper, leaf-green accent, a golden "today", and violet for personal. Tasks sit in rounded cards, each row carries its project colour as a left stripe and checkbox ring, group counts are pills, and the week strip is a row of tiles. All of it is one block at the end of `app.css` plus the tokens, so it can be tuned or reverted in one place.
 - **2026-09-29** — Light by default on every device. Following the phone's dark mode made the app look like a different app, so dark is now opt-in per device under Settings → Appearance (Light / Dark / Match device, stored as `daily.theme`). An inline script in `index.html` applies the choice before first paint. Also fixed a long-standing bug: `.toast` had `display: flex`, which beat the `hidden` attribute, so an empty pill sat at the bottom of every screen.
+- **2026-12-23** — Repeating tasks fixed after the owner reported two problems, both
+  reproduced against the reducer before changing anything. (1) **Drift**: the next occurrence
+  was stepped from the current `due`, so *any* reschedule — the editor, move-all-overdue, the
+  experiment timeline shift — permanently re-anchored the series; one Thursday move made a
+  Tuesday meeting a Thursday meeting for good. (2) **No skip**: the only ways past a week that
+  was not happening were a false "done" (which the calendar records as work done), Delete
+  (which ends the series), or leaving it overdue. Fix: each occurrence carries `repeat.slot`
+  and the rhythm steps from it; re-anchoring is an explicit toast action; a new `skip` op.
+  `skip` was chosen over delete-plus-add so the git history reads `skip: Lab meeting` rather
+  than an anonymous pair of changes. Skipped occurrences are removed rather than kept with a
+  flag, because a flag would need every view to learn a third state besides open and done.
+  Weekly labels gained the weekday so a drift would be visible immediately. No schema bump;
+  older data falls back to `due`. Caveat: a build of the app cached from before this change
+  strips `slot` when it creates an occurrence, which quietly reverts that one series to the
+  old behaviour until a current build touches it.
